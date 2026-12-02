@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 import io.quarkus.bootstrap.BootstrapAppModelFactory;
 import io.quarkus.bootstrap.BootstrapException;
 import io.quarkus.bootstrap.classloading.ClassLoaderEventListener;
+import io.quarkus.bootstrap.model.AppModelLaunchMode;
 import io.quarkus.bootstrap.model.ApplicationModel;
 import io.quarkus.bootstrap.resolver.AppModelResolver;
 import io.quarkus.bootstrap.resolver.maven.MavenArtifactResolver;
@@ -183,6 +184,12 @@ public class QuarkusBootstrap implements Serializable {
             if (!disableClasspathCache) {
                 appModelFactory.setEnableClasspathCache(true);
             }
+        }
+        if (mode == Mode.RUN) {
+            // RUN is a production build that the build tool launches itself, so it is neither a test nor
+            // a dev mode resolution. It does however support dev services, which the test and dev mode
+            // flags alone cannot express, so the launch mode has to be set explicitly.
+            appModelFactory.setLaunchMode(AppModelLaunchMode.RUN);
         }
         return appModelFactory;
     }

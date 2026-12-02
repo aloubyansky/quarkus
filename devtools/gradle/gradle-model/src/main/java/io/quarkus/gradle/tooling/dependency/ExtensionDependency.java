@@ -1,6 +1,7 @@
 package io.quarkus.gradle.tooling.dependency;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.gradle.api.GradleException;
@@ -8,6 +9,7 @@ import org.gradle.api.artifacts.Dependency;
 import org.gradle.api.artifacts.ModuleVersionIdentifier;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
 
+import io.quarkus.bootstrap.model.AppModelLaunchMode;
 import io.quarkus.maven.dependency.ArtifactKey;
 
 public abstract class ExtensionDependency<T> {
@@ -15,17 +17,18 @@ public abstract class ExtensionDependency<T> {
     private final ModuleVersionIdentifier extensionId;
     private final T deploymentModule;
     private final List<Dependency> conditionalDependencies;
-    private final List<Dependency> conditionalDevDeps;
+    private final Map<AppModelLaunchMode, List<Dependency>> launchModeConditionalDeps;
     private final List<ArtifactKey> dependencyConditions;
     private boolean isConditional;
 
     public ExtensionDependency(ModuleVersionIdentifier extensionId, T deploymentModule,
-            List<Dependency> conditionalDependencies, List<Dependency> conditionalDevDeps,
+            List<Dependency> conditionalDependencies,
+            Map<AppModelLaunchMode, List<Dependency>> launchModeConditionalDeps,
             List<ArtifactKey> dependencyConditions) {
         this.extensionId = extensionId;
         this.deploymentModule = deploymentModule;
         this.conditionalDependencies = conditionalDependencies;
-        this.conditionalDevDeps = conditionalDevDeps;
+        this.launchModeConditionalDeps = launchModeConditionalDeps;
         this.dependencyConditions = dependencyConditions;
     }
 
@@ -47,7 +50,13 @@ public abstract class ExtensionDependency<T> {
         if (dep != null) {
             return dep;
         }
-        return findConditionalDependency(capability, conditionalDevDeps);
+        for (List<Dependency> deps : launchModeConditionalDeps.values()) {
+            final Dependency modeDep = findConditionalDependency(capability, deps);
+            if (modeDep != null) {
+                return modeDep;
+            }
+        }
+        return null;
     }
 
     private static Dependency findConditionalDependency(ModuleVersionIdentifier capability, List<Dependency> deps) {
@@ -96,8 +105,12 @@ public abstract class ExtensionDependency<T> {
         return conditionalDependencies;
     }
 
+    public List<Dependency> getConditionalDependencies(AppModelLaunchMode launchMode) {
+        return launchModeConditionalDeps.getOrDefault(launchMode, List.of());
+    }
+
     public List<Dependency> getConditionalDevDependencies() {
-        return conditionalDevDeps;
+        return getConditionalDependencies(AppModelLaunchMode.DEVELOPMENT);
     }
 
     public T getDeploymentModule() {

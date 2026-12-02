@@ -106,9 +106,8 @@ public class ConditionalDependenciesEnabler {
 
     private void queueConditionalDependencies(ExtensionDependency<?> extension, LaunchMode mode) {
         queueConditionalDependencies(extension, extension.getConditionalDependencies());
-        if (LaunchMode.DEVELOPMENT.equals(mode)) {
-            queueConditionalDependencies(extension, extension.getConditionalDevDependencies());
-        }
+        queueConditionalDependencies(extension,
+                extension.getConditionalDependencies(DependencyUtils.toAppModelLaunchMode(mode)));
     }
 
     private void queueConditionalDependencies(ExtensionDependency<?> extension, Collection<Dependency> conditionalDeps) {

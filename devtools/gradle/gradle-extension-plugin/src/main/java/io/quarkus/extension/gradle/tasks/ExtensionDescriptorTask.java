@@ -8,9 +8,13 @@ import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -37,6 +41,7 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 import io.quarkus.bootstrap.BootstrapConstants;
+import io.quarkus.bootstrap.model.AppModelLaunchMode;
 import io.quarkus.bootstrap.model.ApplicationModelBuilder;
 import io.quarkus.devtools.messagewriter.MessageWriter;
 import io.quarkus.devtools.project.extensions.ScmInfoProvider;
@@ -174,6 +179,11 @@ public class ExtensionDescriptorTask extends DefaultTask {
     }
 
     @Input
+    public Map<String, List<String>> getLaunchModeConditionalDependencies() {
+        return quarkusExtensionConfiguration.getLaunchModeConditionalDependencies().get();
+    }
+
+    @Input
     public List<String> getParentFirstArtifacts() {
         return quarkusExtensionConfiguration.getParentFirstArtifacts().get();
     }
@@ -227,10 +237,39 @@ public class ExtensionDescriptorTask extends DefaultTask {
 
         props.setProperty(BootstrapConstants.PROP_DEPLOYMENT_ARTIFACT, deploymentArtifact);
 
-        setConditionalDepsProperty(BootstrapConstants.CONDITIONAL_DEPENDENCIES,
-                getConditionalDependencies(), props);
-        setConditionalDepsProperty(BootstrapConstants.CONDITIONAL_DEV_DEPENDENCIES,
-                getConditionalDevDependencies(), props);
+        final Set<String> allModesDeps = new LinkedHashSet<>();
+        if (getConditionalDependencies() != null) {
+            allModesDeps.addAll(getConditionalDependencies());
+        }
+        final Map<AppModelLaunchMode, Set<String>> modeDeps = new EnumMap<>(AppModelLaunchMode.class);
+        if (getConditionalDevDependencies() != null && !getConditionalDevDependencies().isEmpty()) {
+            modeDeps.computeIfAbsent(AppModelLaunchMode.DEVELOPMENT, k -> new LinkedHashSet<>())
+                    .addAll(getConditionalDevDependencies());
+        }
+        final Map<String, List<String>> launchModeConditionalDeps = getLaunchModeConditionalDependencies();
+        if (launchModeConditionalDeps != null && !launchModeConditionalDeps.isEmpty()) {
+            for (Map.Entry<String, List<String>> entry : launchModeConditionalDeps.entrySet()) {
+                final String artifact = entry.getKey();
+                final Set<AppModelLaunchMode> modes = EnumSet.noneOf(AppModelLaunchMode.class);
+                if (entry.getValue() != null) {
+                    for (String modeName : entry.getValue()) {
+                        modes.add(toLaunchMode(modeName));
+                    }
+                }
+                if (modes.isEmpty() || modes.size() == AppModelLaunchMode.values().length) {
+                    allModesDeps.add(artifact);
+                } else {
+                    for (AppModelLaunchMode mode : modes) {
+                        modeDeps.computeIfAbsent(mode, k -> new LinkedHashSet<>()).add(artifact);
+                    }
+                }
+            }
+        }
+
+        setConditionalDepsProperty(BootstrapConstants.CONDITIONAL_DEPENDENCIES, allModesDeps, props);
+        for (Map.Entry<AppModelLaunchMode, Set<String>> entry : modeDeps.entrySet()) {
+            setConditionalDepsProperty(entry.getKey().getConditionalDependenciesProperty(), entry.getValue(), props);
+        }
 
         List<String> dependencyConditions = getDependencyConditions();
         if (dependencyConditions != null && !dependencyConditions.isEmpty()) {
@@ -385,15 +424,24 @@ public class ExtensionDescriptorTask extends DefaultTask {
         }
     }
 
-    private static void setConditionalDepsProperty(String propName, List<String> conditionalDependencies, Properties props) {
+    private static void setConditionalDepsProperty(String propName, Collection<String> conditionalDependencies,
+            Properties props) {
         if (conditionalDependencies != null && !conditionalDependencies.isEmpty()) {
             final StringBuilder buf = new StringBuilder();
-            int i = 0;
-            buf.append(ArtifactCoords.fromString(conditionalDependencies.get(i++)));
-            while (i < conditionalDependencies.size()) {
-                buf.append(' ').append(ArtifactCoords.fromString(conditionalDependencies.get(i++)));
+            final Iterator<String> i = conditionalDependencies.iterator();
+            buf.append(ArtifactCoords.fromString(i.next()));
+            while (i.hasNext()) {
+                buf.append(' ').append(ArtifactCoords.fromString(i.next()));
             }
             props.setProperty(propName, buf.toString());
+        }
+    }
+
+    private static AppModelLaunchMode toLaunchMode(String name) {
+        try {
+            return AppModelLaunchMode.of(name);
+        } catch (IllegalArgumentException e) {
+            throw new GradleException("Failed to parse launch mode in launchModeConditionalDependencies", e);
         }
     }
 

@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -26,16 +28,19 @@ import org.gradle.api.capabilities.Capability;
 import org.gradle.api.internal.artifacts.DefaultModuleVersionIdentifier;
 import org.gradle.api.internal.artifacts.dependencies.DefaultExternalModuleDependency;
 import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.MapProperty;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.jetbrains.annotations.Nullable;
 
 import io.quarkus.bootstrap.BootstrapConstants;
+import io.quarkus.bootstrap.model.AppModelLaunchMode;
 import io.quarkus.bootstrap.util.BootstrapUtils;
 import io.quarkus.fs.util.ZipUtils;
 import io.quarkus.gradle.tooling.ToolingUtils;
 import io.quarkus.maven.dependency.ArtifactCoords;
 import io.quarkus.maven.dependency.ArtifactKey;
+import io.quarkus.runtime.LaunchMode;
 
 public class DependencyUtils {
 
@@ -218,14 +223,35 @@ public class DependencyUtils {
         }
 
         final List<Dependency> conditionalDependencies = new ArrayList<>(0);
-        final List<Dependency> conditionalDevDependencies = new ArrayList<>(0);
+        final Map<AppModelLaunchMode, List<Dependency>> launchModeConditionalDeps = new EnumMap<>(AppModelLaunchMode.class);
         final List<ArtifactKey> dependencyConditions = new ArrayList<>(0);
 
         if (extensionConfiguration != null) {
             collectConditionalDeps(project, ConfigurationUtils.getConditionalDependencies(extensionConfiguration),
                     conditionalDependencies);
             collectConditionalDeps(project, ConfigurationUtils.getConditionalDevDependencies(extensionConfiguration),
-                    conditionalDevDependencies);
+                    launchModeConditionalDeps.computeIfAbsent(AppModelLaunchMode.DEVELOPMENT, k -> new ArrayList<>(0)));
+
+            final MapProperty<String, List<String>> launchModeConditionalDepsProp = ConfigurationUtils
+                    .getLaunchModeConditionalDependencies(extensionConfiguration);
+            if (launchModeConditionalDepsProp.isPresent()) {
+                for (Map.Entry<String, List<String>> entry : launchModeConditionalDepsProp.get().entrySet()) {
+                    final Dependency dep = create(project.getDependencies(), entry.getKey());
+                    final Set<AppModelLaunchMode> modes = EnumSet.noneOf(AppModelLaunchMode.class);
+                    if (entry.getValue() != null) {
+                        for (String rawMode : entry.getValue()) {
+                            modes.add(toLaunchMode(rawMode, extensionArtifactId));
+                        }
+                    }
+                    if (modes.isEmpty() || modes.size() == AppModelLaunchMode.values().length) {
+                        conditionalDependencies.add(dep);
+                    } else {
+                        for (AppModelLaunchMode mode : modes) {
+                            launchModeConditionalDeps.computeIfAbsent(mode, k -> new ArrayList<>(0)).add(dep);
+                        }
+                    }
+                }
+            }
 
             final ListProperty<String> dependencyConditionsProp = ConfigurationUtils
                     .getDependencyConditions(extensionConfiguration);
@@ -236,19 +262,23 @@ public class DependencyUtils {
             }
         }
 
-        collectionConditionalDeps(project,
-                extensionDescriptor == null ? null
-                        : extensionDescriptor.getProperty(BootstrapConstants.CONDITIONAL_DEPENDENCIES),
-                conditionalDependencies);
-        collectionConditionalDeps(project,
-                extensionDescriptor == null ? null
-                        : extensionDescriptor.getProperty(BootstrapConstants.CONDITIONAL_DEV_DEPENDENCIES),
-                conditionalDevDependencies);
+        if (extensionDescriptor != null) {
+            collectionConditionalDeps(project,
+                    extensionDescriptor.getProperty(BootstrapConstants.CONDITIONAL_DEPENDENCIES),
+                    conditionalDependencies);
+            for (AppModelLaunchMode mode : AppModelLaunchMode.values()) {
+                final String propVal = extensionDescriptor.getProperty(mode.getConditionalDependenciesProperty());
+                if (propVal != null) {
+                    collectionConditionalDeps(project, propVal,
+                            launchModeConditionalDeps.computeIfAbsent(mode, k -> new ArrayList<>(0)));
+                }
+            }
 
-        if (extensionDescriptor != null && extensionDescriptor.containsKey(BootstrapConstants.DEPENDENCY_CONDITION)) {
-            final ArtifactKey[] conditions = BootstrapUtils
-                    .parseDependencyCondition(extensionDescriptor.getProperty(BootstrapConstants.DEPENDENCY_CONDITION));
-            dependencyConditions.addAll(Arrays.asList(conditions));
+            if (extensionDescriptor.containsKey(BootstrapConstants.DEPENDENCY_CONDITION)) {
+                final ArtifactKey[] conditions = BootstrapUtils
+                        .parseDependencyCondition(extensionDescriptor.getProperty(BootstrapConstants.DEPENDENCY_CONDITION));
+                dependencyConditions.addAll(Arrays.asList(conditions));
+            }
         }
 
         return new ProjectExtensionDependency(
@@ -256,8 +286,37 @@ public class DependencyUtils {
                 deploymentProject,
                 isIncludedBuild,
                 conditionalDependencies,
-                conditionalDevDependencies,
+                launchModeConditionalDeps,
                 dependencyConditions);
+    }
+
+    /**
+     * Maps a launch mode to the launch mode an application model is resolved for.
+     *
+     * @param mode launch mode
+     * @return the corresponding application model launch mode
+     */
+    public static AppModelLaunchMode toAppModelLaunchMode(LaunchMode mode) {
+        switch (mode) {
+            case NORMAL:
+                return AppModelLaunchMode.NORMAL;
+            case RUN:
+                return AppModelLaunchMode.RUN;
+            case DEVELOPMENT:
+                return AppModelLaunchMode.DEVELOPMENT;
+            case TEST:
+                return AppModelLaunchMode.TEST;
+            default:
+                throw new IllegalArgumentException("Unexpected launch mode " + mode);
+        }
+    }
+
+    private static AppModelLaunchMode toLaunchMode(String name, ModuleVersionIdentifier extensionArtifactId) {
+        try {
+            return AppModelLaunchMode.of(name);
+        } catch (IllegalArgumentException e) {
+            throw new GradleException("Failed to parse launch mode in conditional dependencies of " + extensionArtifactId, e);
+        }
     }
 
     private static void collectionConditionalDeps(Project project, String conditionalDevDepsStr,
@@ -296,11 +355,20 @@ public class DependencyUtils {
             }
         }
 
+        final Map<AppModelLaunchMode, List<Dependency>> launchModeConditionalDeps = new EnumMap<>(AppModelLaunchMode.class);
+        for (AppModelLaunchMode mode : AppModelLaunchMode.values()) {
+            final List<Dependency> deps = parseConditionalDeps(project, extensionProperties,
+                    mode.getConditionalDependenciesProperty());
+            if (!deps.isEmpty()) {
+                launchModeConditionalDeps.put(mode, deps);
+            }
+        }
+
         return new ArtifactExtensionDependency(
                 extensionArtifactId,
                 deploymentArtifact,
                 parseConditionalDeps(project, extensionProperties, BootstrapConstants.CONDITIONAL_DEPENDENCIES),
-                parseConditionalDeps(project, extensionProperties, BootstrapConstants.CONDITIONAL_DEV_DEPENDENCIES),
+                launchModeConditionalDeps,
                 dependencyConditions);
     }
 

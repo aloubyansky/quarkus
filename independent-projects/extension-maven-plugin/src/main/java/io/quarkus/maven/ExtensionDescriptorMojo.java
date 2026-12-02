@@ -10,9 +10,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -50,6 +53,7 @@ import org.eclipse.aether.resolution.DependencyResult;
 import org.eclipse.aether.util.artifact.JavaScopes;
 
 import io.quarkus.bootstrap.BootstrapConstants;
+import io.quarkus.bootstrap.model.AppModelLaunchMode;
 import io.quarkus.bootstrap.model.ApplicationModelBuilder;
 import io.quarkus.bootstrap.resolver.maven.BootstrapMavenContext;
 import io.quarkus.bootstrap.resolver.maven.BootstrapMavenException;
@@ -222,6 +226,27 @@ public class ExtensionDescriptorMojo extends AbstractMojo {
     @Parameter(required = false, defaultValue = "${ignoreNotDetectedQuarkusCoreVersion}")
     boolean ignoreNotDetectedQuarkusCoreVersion;
 
+    public static class LaunchModeConditionalDependency {
+        private String artifact;
+        private List<String> launchModes = new ArrayList<>(0);
+
+        public String getArtifact() {
+            return artifact;
+        }
+
+        public void setArtifact(String artifact) {
+            this.artifact = artifact;
+        }
+
+        public List<String> getLaunchModes() {
+            return launchModes;
+        }
+
+        public void setLaunchModes(List<String> launchModes) {
+            this.launchModes = launchModes;
+        }
+    }
+
     /**
      * <a href="https://quarkus.io/guides/conditional-extension-dependencies">Conditional dependencies</a> that should be
      * enabled in case certain classpath conditions have been satisfied.
@@ -232,9 +257,22 @@ public class ExtensionDescriptorMojo extends AbstractMojo {
     /**
      * <a href="https://quarkus.io/guides/conditional-extension-dependencies">Conditional dependencies</a> that should be
      * enabled in case an application is launched in dev mode and certain classpath conditions have been satisfied.
+     *
+     * @deprecated Use {@link #launchModeConditionalDependencies} with launch mode {@code dev} instead.
      */
+    @Deprecated
     @Parameter
     private List<String> conditionalDevDependencies = new ArrayList<>(0);
+
+    /**
+     * <a href="https://quarkus.io/guides/conditional-extension-dependencies">Conditional dependencies</a> that should be
+     * enabled only in the configured launch modes ({@code prod}, {@code run}, {@code dev}, {@code test}) when any
+     * classpath conditions of the target extension are also satisfied. Works for both Quarkus extensions and regular
+     * Maven artifacts. If all launch modes (or none) are configured for an entry, it is recorded as a regular
+     * conditional dependency.
+     */
+    @Parameter
+    private List<LaunchModeConditionalDependency> launchModeConditionalDependencies = new ArrayList<>(0);
 
     /**
      * <a href="https://quarkus.io/guides/conditional-extension-dependencies">Extension dependency condition</a> that should be
@@ -508,8 +546,35 @@ public class ExtensionDescriptorMojo extends AbstractMojo {
 
     private void recordConditionalDeps(Properties props) {
         lookForConditionalDeps();
-        setConditionalDepsProperty(props, BootstrapConstants.CONDITIONAL_DEPENDENCIES, conditionalDependencies);
-        setConditionalDepsProperty(props, BootstrapConstants.CONDITIONAL_DEV_DEPENDENCIES, conditionalDevDependencies);
+        final Set<String> allModesDeps = new LinkedHashSet<>(conditionalDependencies);
+        final Map<AppModelLaunchMode, Set<String>> modeDeps = new EnumMap<>(AppModelLaunchMode.class);
+        if (!conditionalDevDependencies.isEmpty()) {
+            modeDeps.computeIfAbsent(AppModelLaunchMode.DEVELOPMENT, k -> new LinkedHashSet<>())
+                    .addAll(conditionalDevDependencies);
+        }
+        for (LaunchModeConditionalDependency entry : launchModeConditionalDependencies) {
+            if (entry.artifact == null || entry.artifact.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Each launchModeConditionalDependencies entry must configure an artifact");
+            }
+            final Set<AppModelLaunchMode> modes = EnumSet.noneOf(AppModelLaunchMode.class);
+            if (entry.launchModes != null) {
+                for (String mode : entry.launchModes) {
+                    modes.add(AppModelLaunchMode.of(mode));
+                }
+            }
+            if (modes.isEmpty() || modes.size() == AppModelLaunchMode.values().length) {
+                allModesDeps.add(entry.artifact);
+            } else {
+                for (AppModelLaunchMode mode : modes) {
+                    modeDeps.computeIfAbsent(mode, k -> new LinkedHashSet<>()).add(entry.artifact);
+                }
+            }
+        }
+        setConditionalDepsProperty(props, BootstrapConstants.CONDITIONAL_DEPENDENCIES, allModesDeps);
+        for (Map.Entry<AppModelLaunchMode, Set<String>> entry : modeDeps.entrySet()) {
+            setConditionalDepsProperty(props, entry.getKey().getConditionalDependenciesProperty(), entry.getValue());
+        }
         if (!dependencyCondition.isEmpty()) {
             final StringBuilder buf = new StringBuilder();
             int i = 0;
@@ -521,27 +586,21 @@ public class ExtensionDescriptorMojo extends AbstractMojo {
         }
     }
 
-    private void setConditionalDepsProperty(Properties props, String propertyName, List<String> list) {
+    private void setConditionalDepsProperty(Properties props, String propertyName, Collection<String> list) {
         if (list.isEmpty()) {
             return;
         }
-        final StringBuilder buf = new StringBuilder();
-        int i = 0;
-        buf.append(ArtifactCoords.fromString(list.get(i++)));
-        while (i < list.size()) {
-            buf.append(' ').append(ArtifactCoords.fromString(list.get(i++)));
+        final Set<String> normalized = new LinkedHashSet<>(list.size());
+        for (String item : list) {
+            normalized.add(ArtifactCoords.fromString(item).toString());
         }
-        props.setProperty(propertyName, buf.toString());
+        props.setProperty(propertyName, String.join(" ", normalized));
     }
 
     private void lookForConditionalDeps() {
-        if (!conditionalDependencies.isEmpty()) {
-            return;
-        }
-        // if conditional dependencies haven't been configured
-        // we check whether there are direct optional dependencies on extensions
-        // that are configured with a dependency condition
-        // such dependencies will be registered as conditional
+        // Check whether there are direct optional dependencies on extensions
+        // that are configured with a dependency condition; such dependencies
+        // will be registered as conditional in addition to any explicitly configured ones.
         StringBuilder buf = null;
         for (org.apache.maven.model.Dependency d : project.getDependencies()) {
             if (!d.isOptional()) {
