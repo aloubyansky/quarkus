@@ -16,15 +16,15 @@ class DevMojoTest {
         // the executions of the process-resources phase as Maven creates them for the quarkus packaging:
         // the priority reflects the order of the goals in the lifecycle mapping, while the plugins come in
         // declaration order, i.e. the quarkus-maven-plugin declared in the POM before the implicit resources plugin
-        List<DevMojo.PluginExec> executions = new ArrayList<>();
+        List<AutoCompileSupport.PluginExec> executions = new ArrayList<>();
         executions.add(pluginExec("io.quarkus", "quarkus-maven-plugin", "default-generate-code", "generate-code", -1));
         executions.add(pluginExec("org.acme", "acme-maven-plugin", "acme", "acme", 0));
         executions.add(pluginExec("org.apache.maven.plugins", "maven-resources-plugin", "default-resources", "resources",
                 -2));
 
-        DevMojo.sortByPriority(executions);
+        AutoCompileSupport.sortByPriority(executions);
 
-        assertThat(executions).extracting(DevMojo.PluginExec::getExecutionId)
+        assertThat(executions).extracting(AutoCompileSupport.PluginExec::getExecutionId)
                 .containsExactly("default-resources", "default-generate-code", "acme");
     }
 
@@ -32,19 +32,19 @@ class DevMojoTest {
     void theLowestPriorityRunsFirstWhereverItWasAdded() {
         // the phase-less generate-code execution is scheduled in compile with the lowest priority, after the
         // executions Maven bound to compile
-        List<DevMojo.PluginExec> executions = new ArrayList<>();
+        List<AutoCompileSupport.PluginExec> executions = new ArrayList<>();
         executions.add(pluginExec("org.apache.maven.plugins", "maven-compiler-plugin", "default-compile", "compile", -1));
         executions.add(pluginExec("org.acme", "acme-maven-plugin", "acme", "acme", 0));
         executions.add(pluginExec("io.quarkus", "quarkus-maven-plugin", "generate-code", "generate-code",
                 Integer.MIN_VALUE));
 
-        DevMojo.sortByPriority(executions);
+        AutoCompileSupport.sortByPriority(executions);
 
-        assertThat(executions).extracting(DevMojo.PluginExec::getExecutionId)
+        assertThat(executions).extracting(AutoCompileSupport.PluginExec::getExecutionId)
                 .containsExactly("generate-code", "default-compile", "acme");
     }
 
-    private static DevMojo.PluginExec pluginExec(String groupId, String artifactId, String executionId, String goal,
+    private static AutoCompileSupport.PluginExec pluginExec(String groupId, String artifactId, String executionId, String goal,
             int priority) {
         Plugin plugin = new Plugin();
         plugin.setGroupId(groupId);
@@ -55,6 +55,6 @@ class DevMojoTest {
         execution.setGoals(List.of(goal));
         execution.setPriority(priority);
         plugin.addExecution(execution);
-        return new DevMojo.PluginExec(plugin, null, execution);
+        return new AutoCompileSupport.PluginExec(plugin, null, execution);
     }
 }

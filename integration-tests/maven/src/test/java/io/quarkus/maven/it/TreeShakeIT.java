@@ -31,6 +31,12 @@ public class TreeShakeIT extends MojoTestBase {
     @BeforeAll
     void installLibs() throws Exception {
         libsDir = initProject("projects/tree-shake/libs");
+        installLibs(libsDir);
+
+        appDir = initProject("projects/tree-shake/app");
+    }
+
+    static void installLibs(File libsDir) throws Exception {
         generateSerializedResource(libsDir);
         generatePredefinedClass(libsDir);
         RunningInvoker libsInvoker = new RunningInvoker(libsDir, false);
@@ -38,8 +44,6 @@ public class TreeShakeIT extends MojoTestBase {
                 List.of("clean install -DskipTests"), Map.of());
         assertThat(result.getProcess().waitFor()).isEqualTo(0);
         assertThat(libsInvoker.log()).containsIgnoringCase("BUILD SUCCESS");
-
-        appDir = initProject("projects/tree-shake/app");
     }
 
     /**
@@ -439,42 +443,6 @@ public class TreeShakeIT extends MojoTestBase {
         assertThat(runnerJars).hasSize(1);
         File runnerJar = runnerJars[0];
         assertUberJarContains(runnerJar, "org/acme/transform/TransformableClass.class");
-    }
-
-    @Test
-    void testDependencyTrim() throws Exception {
-        RunningInvoker trimInvoker = new RunningInvoker(appDir, false);
-        Properties props = new Properties();
-        // the goal must not depend on the configured tree-shake mode
-        props.setProperty("quarkus.package.jar.tree-shake.mode", "none");
-        MavenProcessInvocationResult result = trimInvoker.execute(
-                List.of("clean compile quarkus:dependency-trim"), Map.of(), props);
-        assertThat(result.getProcess().waitFor()).isEqualTo(0);
-        String log = trimInvoker.log();
-        assertThat(log).containsIgnoringCase("BUILD SUCCESS");
-
-        assertThat(log).contains("Dependency trim report for org.acme.treeshake:tree-shake-app:1.0-SNAPSHOT");
-        // all classes of lib-e are unreachable, it comes in through lib-d
-        assertThat(log).containsPattern("├─ org\\.acme\\.treeshake:lib-d:1\\.0-SNAPSHOT\\R.*"
-                + "└─ org\\.acme\\.treeshake:lib-e:1\\.0-SNAPSHOT +EXCLUDE: no reachable classes \\(2 classes\\)");
-        // lib-c, of which a single class is reachable, isn't a candidate
-        assertThat(log).doesNotContain("org.acme.treeshake:lib-c:1.0-SNAPSHOT (");
-        // nothing is packaged
-        assertThat(new File(appDir, "target/quarkus-app")).doesNotExist();
-    }
-
-    @Test
-    void testDependencyTrimForMutableJar() throws Exception {
-        RunningInvoker trimInvoker = new RunningInvoker(appDir, false);
-        Properties props = new Properties();
-        // tree shaking is never performed for a mutable-jar, the goal analyzes a fast-jar instead
-        props.setProperty("quarkus.package.jar.type", "mutable-jar");
-        MavenProcessInvocationResult result = trimInvoker.execute(
-                List.of("clean compile quarkus:dependency-trim"), Map.of(), props);
-        assertThat(result.getProcess().waitFor()).isEqualTo(0);
-        String log = trimInvoker.log();
-        assertThat(log).containsIgnoringCase("BUILD SUCCESS");
-        assertThat(log).containsPattern("org\\.acme\\.treeshake:lib-e:1\\.0-SNAPSHOT +EXCLUDE: no reachable classes");
     }
 
     @Test

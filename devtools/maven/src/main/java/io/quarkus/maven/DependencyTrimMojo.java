@@ -4,12 +4,16 @@ import java.io.File;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import org.apache.maven.plugin.BuildPluginManager;
 import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugins.annotations.Component;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.eclipse.aether.repository.RemoteRepository;
 
 import io.quarkus.bootstrap.app.CuratedApplication;
 import io.quarkus.deployment.pkg.builditem.CurateOutcomeBuildItem;
@@ -25,13 +29,34 @@ import io.quarkus.maven.dependency.ArtifactCoords;
  * analysis and heuristics, so the application has to be tested after removing a dependency. It doesn't modify the
  * project.
  * <p>
- * The application has to be compiled first, e.g. {@code mvn compile quarkus:dependency-trim}.
+ * If the project has not been compiled in the current Maven invocation, the goal automatically invokes the lifecycle
+ * goals up to {@code process-classes} before running the analysis.
  */
 @Mojo(name = "dependency-trim", defaultPhase = LifecyclePhase.NONE, requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME, threadSafe = true)
 public class DependencyTrimMojo extends QuarkusBootstrapMojo {
 
     private static final String TREE_SHAKE_MODE = "quarkus.package.jar.tree-shake.mode";
     private static final String JAR_TYPE = "quarkus.package.jar.type";
+
+    @Component
+    BuildPluginManager pluginManager;
+
+    /**
+     * The project's remote repositories to use for the resolution of plugins and their dependencies.
+     */
+    @Parameter(defaultValue = "${project.remotePluginRepositories}", readonly = true, required = true)
+    List<RemoteRepository> pluginRepos;
+
+    /**
+     * A comma-separated list of Maven plugin keys in {@code groupId:artifactId} format
+     * (for example {@code org.codehaus.mojo:flatten-maven-plugin}) and/or goal prefixes
+     * (for example {@code flatten}) that should be skipped when {@code quarkus:dependency-trim} identifies
+     * Maven plugin goals that should be executed before running the analysis.
+     * <p>
+     * Only the {@code flatten} Maven plugin is skipped by default.
+     */
+    @Parameter(defaultValue = "org.codehaus.mojo:flatten-maven-plugin")
+    Set<String> skipPlugins;
 
     /**
      * Whether to skip the execution of the goal
@@ -49,10 +74,12 @@ public class DependencyTrimMojo extends QuarkusBootstrapMojo {
             getLog().info("Type of the artifact is POM, skipping dependency-trim goal");
             return false;
         }
+        new AutoCompileSupport(mavenProject(), mavenSession(), pluginManager, pluginRepos,
+                repositorySystemSession(), mojoExecution, skipPlugins, getLog())
+                .handleAutoCompile(AutoCompileSupport.PRE_COMPILE_PHASES);
         if (!new File(mavenProject().getBuild().getOutputDirectory()).isDirectory()) {
             throw new MojoExecutionException("The application classes were not found in "
-                    + mavenProject().getBuild().getOutputDirectory()
-                    + ", compile the application first, e.g. mvn compile quarkus:dependency-trim");
+                    + mavenProject().getBuild().getOutputDirectory());
         }
         return true;
     }

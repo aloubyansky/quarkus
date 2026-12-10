@@ -270,7 +270,7 @@ The `quarkus:dependency-trim` Maven goal runs the analysis of a production build
 
 [source,bash]
 ----
-mvn compile quarkus:dependency-trim
+mvn quarkus:dependency-trim
 ----
 
 The goal analyzes the application regardless of the configured `quarkus.package.jar.tree-shake.mode`, honoring `quarkus.package.jar.tree-shake.excluded-artifacts` and `quarkus.package.jar.tree-shake.keep-classes`, so the report matches what a build with tree-shaking enabled would remove.
