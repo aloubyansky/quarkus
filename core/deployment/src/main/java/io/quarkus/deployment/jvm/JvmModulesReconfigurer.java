@@ -47,12 +47,16 @@ public interface JvmModulesReconfigurer {
         //for warnings; this is especially important in some launch modes, specifically the ones in which it would be more
         //difficult for the user to provide explicit configuration as we control them from Quarkus tooling e.g. 'dev-mode'.
         //N.B. this is also our favourite implementation because it allows for better diagnostics and easier debugging.
-        Instrumentation existingInstrumentation = ClassChangeAgent.getInstrumentation();
-        //Checking this first as it's very cheap:
-        if (existingInstrumentation != null) {
-            //Intentionally not warning, we'll do a single warning below to not be overwhelming.
-            logger.debugf("Initializing AgentBasedModulesReconfigurer from existing instrumentation agent");
-            return new AgentBasedModulesReconfigurer(existingInstrumentation);
+        try {
+            Instrumentation existingInstrumentation = ClassChangeAgent.getInstrumentation();
+            //Checking this first as it's very cheap:
+            if (existingInstrumentation != null) {
+                //Intentionally not warning, we'll do a single warning below to not be overwhelming.
+                logger.debugf("Initializing AgentBasedModulesReconfigurer from existing instrumentation agent");
+                return new AgentBasedModulesReconfigurer(existingInstrumentation);
+            }
+        } catch (NoClassDefFoundError e) {
+            logger.debug("ClassChangeAgent is not on the classpath, skipping existing instrumentation check");
         }
 
         //Let's try to see if --add-opens=java.base/java.lang.invoke=ALL-UNNAMED was set, that would give us a great entry point:
@@ -79,7 +83,7 @@ public interface JvmModulesReconfigurer {
             // JVM and returns the Instrumentation instance.
             final Instrumentation instrumentation = ByteBuddyAgent.install();
             return new AgentBasedModulesReconfigurer(instrumentation);
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException | NoClassDefFoundError e) {
             logger.debugf("ByteBuddy failed to auto-attach", e);
         }
 

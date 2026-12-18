@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.instrument.ClassDefinition;
+import java.lang.instrument.Instrumentation;
 import java.nio.file.FileSystems;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -552,7 +553,7 @@ public class RuntimeUpdatesProcessor implements HotReplacementContext, Closeable
             changedFilesForRestart.addAll(changedClassResults.getAddedClasses());
             changedFilesForRestart.addAll(changedClassResults.getDeletedClasses());
 
-            if (ClassChangeAgent.getInstrumentation() != null && lastStartIndex != null && !fileRestartNeeded
+            if (getClassChangeInstrumentation() != null && lastStartIndex != null && !fileRestartNeeded
                     && devModeType != DevModeType.REMOTE_LOCAL_SIDE && instrumentationEnabled()) {
                 //attempt to do an instrumentation based reload
                 //if only code has changed and not the class structure, then we can do a reload
@@ -587,7 +588,7 @@ public class RuntimeUpdatesProcessor implements HotReplacementContext, Closeable
 
                         if (ok) {
                             log.info("Application restart not required, replacing classes via instrumentation");
-                            ClassChangeAgent.getInstrumentation().redefineClasses(defs);
+                            getClassChangeInstrumentation().redefineClasses(defs);
                             instrumentationChange = true;
                         }
                     } catch (Exception e) {
@@ -687,6 +688,14 @@ public class RuntimeUpdatesProcessor implements HotReplacementContext, Closeable
             codeGenLock.unlock();
         }
 
+    }
+
+    private static Instrumentation getClassChangeInstrumentation() {
+        try {
+            return ClassChangeAgent.getInstrumentation();
+        } catch (NoClassDefFoundError e) {
+            return null;
+        }
     }
 
     public boolean instrumentationEnabled() {
